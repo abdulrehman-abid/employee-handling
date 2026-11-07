@@ -35,6 +35,7 @@ class AdminForm(BaseModel):
 # ====================================================================================
 
 
+
 def page(title, body):
     return f"""
     <html><head><title>{title}</title>
