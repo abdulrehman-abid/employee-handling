@@ -1,72 +1,49 @@
-from db import get_connection
+from db import  get_cursor
 
 from datetime import datetime
-now = datetime.now().strftime("%Y-%m-%d")
+
+
 
 class Employee:
     def __init__(self, name, CNIC):
         self.name = name
         self.CNIC = CNIC
 
-    def employee_id(self):
-        conn = get_connection()
-        cursor = conn.cursor()
-        sql = """SELECT id FROM emp_info WHERE CNIC = %s"""
-        values = (self.CNIC, )
-        cursor.execute(sql, values)
-        data = cursor.fetchone()
-        if data == None:
-            return None
-        return data[0]
-    
-    def calculate_salary(self, rate):
-        total_hours = 0
-        conn = get_connection()
-        cursor = conn.cursor()
-        cursor.execute("SELECT coalesce(sum(hours_worked),0) FROM work_hours where employee_id = %s",(self.employee_id(), ))
-        total_hours = cursor.fetchone()
-        if not total_hours :
-            return f"No hours found for this CNIC: {self.CNIC}"
+    def check_cnic(self):
+        with get_cursor() as cursor:
+            cursor.execute("SELECT name FROM employees WHERE CNIC=%s LIMIT 1", (self.CNIC,))
+            data = cursor.fetchone()
+        if data is None:
+            return "None"
+        return data[0]  
 
-        else:
-            total_hours = total_hours[0]
-            salary = total_hours * rate
-            return f"Your(cnic:{self.CNIC}) salary is: {salary} Rupees for {total_hours} hours"
-    
+    def calculate_salary(self, rate):
+        with get_cursor() as cursor:
+            cursor.execute("SELECT SUM(hours_worked) FROM employees WHERE cnic=%s", (self.CNIC,))
+            total = cursor.fetchone()[0] or 0
+        return f"Salary: {total} hrs x {rate} = {total*rate}"
     def __repr__(self):
         return f"Employee(name={self.name}, CNIC={self.CNIC})"
 
-
-
     def log_hours(self, hours):
-        conn = get_connection()
-        cursor = conn.cursor()
+        name = self.check_cnic()
         now = datetime.now().strftime("%Y-%m-%d")
-        data = self.employee_id()
-        if not data:
-            return "CNIC not registered"
-
-        sql = """INSERT INTO work_hours(employee_id, work_date, hours_worked)
-        VALUES(%s, %s, %s)"""
-        values = (data, now, hours)
-        cursor.execute(sql, values)
-        conn.commit()
-        return f"You have logged {hours} hours"
-
+        if name == "None":
+            return f"CNIC {self.CNIC} not registered"
+        with get_cursor(commit=True) as cursor:
+            cursor.execute(
+                "INSERT INTO employees(name, cnic, work_date, hours_worked) VALUES(%s,%s,%s,%s)",
+                (name, self.CNIC, now, hours)
+            )
+        return f"Logged {hours} hours for {name} (CNIC: {self.CNIC}) on {now}"
 
     def get_hours_worked(self):
-        conn = get_connection()
-        cursor = conn.cursor()
-        sql = """SELECT * FROM work_hours where employee_id = %s"""
-        employee_id = self.employee_id()
-        if not employee_id:
-            return "CNIC not registered"
-        values = (employee_id, )
-        cursor.execute(sql, values)
-        raw_data = cursor.fetchall()
+        name = self.check_cnic()
+        if name == "None":
+            return f"CNIC {self.CNIC} not registered"
+        with get_cursor() as cursor:
+            cursor.execute("SELECT work_date, hours_worked FROM employees WHERE cnic=%s ORDER BY work_date", (self.CNIC,))
+            raw_data = cursor.fetchall()
         if not raw_data:
             return "No hours found"
-        data = []
-        for lines in raw_data:
-            data.append(f"Date: {lines[2]} | Hours Worked: {lines[3]}")
-        return "<br>".join(data)
+        return "<br>".join([f"Date: {r[0]} | Hours: {r[1]}" for r in raw_data])

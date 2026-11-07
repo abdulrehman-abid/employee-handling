@@ -2,78 +2,59 @@ import mysql.connector
 import time
 from mysql.connector.errors import DatabaseError
 import os
+
 """===================== Database ======================="""
-    # 2. Use os.getenv so it works locally and inside Docker automatically
+
 def get_connection():
-    host = os.getenv("DB_HOST", "db")
-    port = int(os.getenv("DB_PORT", "3306"))
-    user = os.getenv("DB_USER", "root")
-    password = os.getenv("DB_PASSWORD", "password")
-    database = os.getenv("DB_NAME", "employees")
-    if port == 4000:  # TiDB
-        return mysql.connector.connect(
-            host=host, port=port, user=user, password=password, database=database,
-            ssl_disabled=False,
-            ssl_verify_cert=False,
-            ssl_verify_identity=False
-        )
-    else:
-        return mysql.connector.connect(
-            host=host, port=port, user=user, password=password, database=database
-        )
+    for i in range(15):  # retry 15 times
+        try:
+            return mysql.connector.connect(
+                host="localhost",
+                user=os.getenv("DB_USER", "root"),
+                password="IsSQLiS2026",
+                database=os.getenv("DB_NAME", "employees"),
+                port=3306,
+            )
+        except Exception as e:
+            print(f"DB not ready, retrying... {i+1}/15 - {e}")
+            time.sleep(3)
+    raise Exception("Could not connect to DB")
+
+
+from contextlib import contextmanager
+from typing import Iterator
+
+
+@contextmanager
+def get_cursor(commit=False):
+    conn = get_connection()
+    cursor = conn.cursor()
+    try:
+        yield cursor
+        if commit:
+            conn.commit()
+    except Exception as e:
+        conn.rollback()
+        raise e
+    finally:
+        cursor.close()
+        conn.close()
+
 
 """===================== Create Tables ======================="""
 
+
 def create_tables():
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS emp_info (
-            id int NOT NULL AUTO_INCREMENT,
-            name varchar(20) NOT NULL,
-            CNIC varchar(15) NOT NULL,
-            Registeration_Date date DEFAULT NULL,
-            PRIMARY KEY (id),
-            UNIQUE KEY CNIC (CNIC)
-        )
-    """)
-    conn.commit()
-
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS work_hours (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        employee_id INT NOT NULL,
-        work_date DATE NOT NULL,
-        hours_worked INT NOT NULL,
-        
-        FOREIGN KEY (employee_id) 
-            REFERENCES emp_info(id)
-        )
+    with get_cursor(commit=True) as cursor:
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS employees (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                name VARCHAR(50) NOT NULL,
+                cnic VARCHAR(15) NOT NULL,
+                work_date DATE NOT NULL,
+                hours_worked INT NOT NULL DEFAULT 0
+            )
         """)
-    conn.commit()
-    
-
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS work_hours_history (
-    history_id INT AUTO_INCREMENT PRIMARY KEY,
-    employee_id INT,
-    work_date DATE,
-    hours_worked INT,
-    archived_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (employee_id) REFERENCES emp_info(id)
-    )""")
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS salary_payments (
-    payment_id INT AUTO_INCREMENT PRIMARY KEY,
-    employee_id INT,
-    total_hours INT,
-    hourly_rate INT,
-    total_salary INT,
-    paid_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (employee_id) REFERENCES emp_info(id)
-    )
-    """) 
-    return "Tables created successfully"
 
 
 def init_db():
@@ -85,10 +66,11 @@ def init_db():
             return
         except DatabaseError as e:
             retries -= 1
-            print(f"Database not ready yet ({e}). Retrying in 2 seconds... ({retries} attempts left)")
+            print(
+                f"Database not ready yet ({e}). Retrying in 2 seconds... ({retries} attempts left)"
+            )
             time.sleep(2)
     print("Could not connect to database during startup.")
 
+
 # Run initialization safely
-if __name__ != "__main__":
-    init_db()

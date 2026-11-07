@@ -1,72 +1,53 @@
-from db import get_connection
-
+from db import  get_cursor
 from datetime import datetime
+
+
 class admin:
     def __init__(self, name, CNIC):
         self.name = name
         self.CNIC = CNIC
-    
-    def employee_id(self):
-        conn = get_connection()
-        cursor = conn.cursor()
-        sql = """SELECT id FROM emp_info WHERE CNIC = %s"""
-        values = (self.CNIC, )
-        cursor.execute(sql, values)
-        data = cursor.fetchone()
-        if data == None:
-            return None
-        return data[0]
-    
+
+    def check_cnic(self):
+        with get_cursor() as cursor:
+            cursor.execute("SELECT name FROM employees WHERE CNIC=%s LIMIT 1", (self.CNIC,))
+            data = cursor.fetchone()
+        if data is None:
+            return "None"
+        return data[0] 
+
     def register_employee(self):
+        
+        name = self.check_cnic()
+        if name != "None":
+            return f"CNIC {self.CNIC} is already registered"
         now = datetime.now().strftime("%Y-%m-%d")
         sql = """
-        INSERT INTO emp_info(name, CNIC, Registeration_Date)
-        VALUES(%s, %s, %s)
+        INSERT INTO employees(name, cnic, work_date, hours_worked )
+        VALUES(%s, %s, %s, 0)
         """
         values = (self.name, self.CNIC, now)
-        conn = get_connection()
-        cursor = conn.cursor()
-        cursor.execute(sql, values)
-        conn.commit()
+        with get_cursor(commit=True) as cursor:
+            cursor.execute(sql, values)
+        
         return f"{self.name} is registered successfully"
 
     def delete_employee(self):
-        conn = get_connection()
-        cursor = conn.cursor()
-
-        sql ="""select name from emp_info where CNIC=%s"""
-        values = (self.CNIC, )
-        cursor.execute(sql, values)
-        result = cursor.fetchone()
-        if result:
-            name = {result[0]}
-        else:
-            return "Employee not found"
-
-        sql = """delete from emp_info where CNIC=%s"""
-        values = (self.CNIC, )
-        cursor.execute(sql, values)
-        conn.commit()
-
-        sql = """delete from work_hours where employee_id = %s"""
-        values = (self.employee_id(), )
-        cursor.execute(sql, values)
-        conn.commit()
-
-        return f"{name} is deleted completely from the database"
+        name = self.check_cnic()
+        if name == "None":
+            return f"CNIC {self.CNIC} not registered"
+        with get_cursor(commit=True) as cursor:
+            cursor.execute("DELETE FROM employees WHERE CNIC=%s", (self.CNIC,))
+            
+        return f"CNIC {self.CNIC} deleted successfully"
 
     def employee_fetchall(self):
         sql = """
-        SELECT e.id, e.name, e.CNIC, COALESCE(SUM(w.hours_worked), 0) AS total_hours
-        FROM emp_info e
-        LEFT JOIN work_hours w ON w.employee_id = e.id
-        GROUP BY e.id, e.name, e.CNIC
-        ORDER BY e.id ASC
+            SELECT cnic, name, SUM(hours_worked) as total 
+            FROM employees GROUP BY cnic, name
         """
-        conn = get_connection()
-        cursor = conn.cursor()
-        cursor.execute(sql)
-        data = cursor.fetchall()
+        with get_cursor() as cursor:
+            cursor.execute(sql)
+            data = cursor.fetchall()
 
         if not data:
             return "<p>No employee found</p>"
@@ -96,34 +77,14 @@ class admin:
             </tbody>
         </table>
     """
+
     def salary_payment(self, rate):
-        emp_id = self.employee_id()
-        if emp_id is None:
-            return "Employee not found"
-
-        conn = get_connection()
-        cursor = conn.cursor()
-
-        # 2. sum unpaid hours
-        cursor.execute("SELECT COALESCE(SUM(hours_worked),0) FROM work_hours WHERE employee_id=%s", (emp_id,))
-        total_hours = cursor.fetchone()[0]
-        if total_hours == 0:
-            return "No unpaid hours"
-
-        total_salary = total_hours * int(rate)
-
-        # 3. save slip
-        cursor.execute("INSERT INTO salary_payments (employee_id, total_hours, hourly_rate, total_salary) VALUES (%s,%s,%s,%s)",
-                    (emp_id, total_hours, rate, total_salary))
-
-        # 4. shift hours to history table
-        cursor.execute("""
-            INSERT INTO work_hours_history (employee_id, work_date, hours_worked)
-            SELECT employee_id, work_date, hours_worked FROM work_hours WHERE employee_id=%s
-        """, (emp_id,))
-
-        # 5. clear current hours so next month doesn't double count
-        cursor.execute("DELETE FROM work_hours WHERE employee_id=%s", (emp_id,))
-
-        conn.commit()
-        return f"Paid CNIC {self.CNIC}: {total_hours} hrs x {rate} = {total_salary} - moved to history"
+        with get_cursor(commit=True) as cursor:
+            cursor.execute("SELECT SUM(hours_worked) FROM employees WHERE cnic=%s", (self.CNIC,))
+            total = cursor.fetchone()[0] or 0
+            if total == 0:
+                return "No unpaid hours"
+            salary = total * int(rate)
+            # After payment, delete work rows but keep 1 register row with 0 hours
+            cursor.execute("DELETE FROM employees WHERE cnic=%s AND hours_worked > 0", (self.CNIC,))
+        return f"Paid {total} hrs x {rate} = {salary}"
